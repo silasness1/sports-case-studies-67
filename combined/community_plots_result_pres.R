@@ -211,6 +211,50 @@ variance_levels = tibble(Level                   = c("between tournaments", "wit
 print(variance_levels)
 save_table(variance_levels, "variance_levels", digits = c(0, 3, 3))
 
+# Section 0.5: The tuning grids----
+# grid_table: one obs per {model class}: each hyperparameter as its range and (number of values), from
+#   make_grid() in the nested tune file (base covariates), the settings fixed in the spec, and the grid size
+#   (candidates). Every candidate is then scored at every threshold t of each decision rule (last row)
+# - log: the values are evenly spaced on the log scale (pois penalty: 10^-3 to 10^-0.5 by 10^0.25)
+# - cov: rf's mtry goes up to 7 instead of 6 (one more predictor), so 84 candidates instead of 72
+format_range = function(name, v) {
+  v = sort(unique(v))
+  log_spaced = length(v) > 2 && all(v > 0) && sd(diff(log10(v))) < 1e-9 && sd(diff(v)) > 1e-9
+  sprintf("%s: %s to %s (%d%s)", name, signif(min(v), 3), signif(max(v), 3), length(v), if (log_spaced) ", log" else "")
+}
+# fixed_settings(spec): the arguments set to a value (not tune()) in the spec and its engine, minus the
+#   thread counts
+fixed_settings = function(spec) {
+  args = c(spec$args, spec$eng_args)
+  args = args[!map_lgl(args, \(a) is.null(rlang::quo_get_expr(a)) || rlang::is_call(rlang::quo_get_expr(a), "tune"))]
+  args = args[!names(args) %in% c("num.threads", "nthread")]
+  paste(c(spec$engine, paste(names(args), map_chr(args, \(a) format(rlang::quo_get_expr(a))), sep = " = ")),
+        collapse = "\n")
+}
+specs = list(pois = pois_spec, rf = rf_spec, xg = xg_spec, nnet = nnet_spec)
+grid_table = imap(specs, \(spec, m) {
+  grid = make_grid(m, n_pred = length(predictor_sets$base))
+  tibble(Model = m, `Engine (fixed settings)` = fixed_settings(spec),
+         `Hyperparameters: range (values)` = paste(imap_chr(grid, \(v, name) format_range(name, v)), collapse = "\n"),
+         Candidates = as.character(nrow(grid)))
+}) |>
+  list_rbind() |>
+  add_row(Model = "decision rule", `Engine (fixed settings)` = "",
+          `Hyperparameters: range (values)` = rules |>
+            filter(rule != "argmax") |>
+            group_by(rule) |>
+            summarise(entry = format_range(paste0("t (", first(rule), ")"), t)) |>
+            pull(entry) |>
+            paste(collapse = "\n"),
+          Candidates = paste("x", paste(unique(count(filter(rules, rule != "argmax"), rule)$n), collapse = " / "),
+                             "per rule")) # each candidate at every t
+print(grid_table, width = Inf)
+# one entry per line in the .tex: \n -> \newline (works in the p{} columns), so kable can't escape the
+#   cells itself (escape = FALSE) and the underscores are escaped here instead
+grid_table |>
+  mutate(across(everything(), \(x) gsub("\n", " \\newline ", gsub("_", "\\_", x, fixed = TRUE), fixed = TRUE))) |>
+  save_table("tuning_grids", align = c("l", "p{4.5cm}", "p{6cm}", "r"), escape = FALSE)
+
 # Section 1: Headline: model class x decision rule x selection target----
 # One tile per algorithm on base covariates. Facets = selection target, so one picture shows the best
 # algorithm and whether the best rule depends on how the hyperparameters were picked
@@ -299,16 +343,21 @@ save_plot(plot_headline("macruracy_mean", "MacroF1 + Accuracy Avg"), "headline_m
 # - in the slides: \rtable{appendix_pois} etc. (booktabs tabulars, no float, so they fit \rtable)
 target_labels = c(none = "--", mae = "MAE", poisson_log_loss = "Poisson NLL", rps = "RPS",
                   macro_f1 = "macro F1 (joint)")
-appendix_table = headline |>
+# to_appendix(df): seed_summary rows (long) -> one obs per algorithm x covariates, the scores formatted
+#   (also used for the AgeFitDiff appendix, Section 4)
+covariate_labels = c(none = "--", base = "base", cov = "+ AgeFitDiff")
+to_appendix = function(df) df |>
   filter(metric %in% c("draws_called", "accuracy", "draw_recall", "draw_precision", "draw_f1", "macro_f1", "rps",
                        "brier", "mae", "rmse", "poisson_nll")) |>
-  select(model_class, target, rule, metric, mean) |>
+  select(model_class, target, rule, covariates, metric, mean) |>
   pivot_wider(names_from = metric, values_from = mean) |>
-  mutate(model_class = factor(model_class, model_order)) |>
-  arrange(model_class, target, rule) |>
+  mutate(model_class = factor(model_class, model_order), target = factor(target, target_order),
+         rule = factor(rule, c("argmax", "range", "p_draw"))) |>
+  arrange(model_class, target, rule, covariates) |>
   transmute(Model            = as.character(model_class),
             Target           = target_labels[as.character(target)],
             Rule             = as.character(rule),
+            Covariates       = covariate_labels[covariates],
             `Draws called`   = if_else(draws_called == round(draws_called), sprintf("%.0f", draws_called),
                                        sprintf("%.1f", draws_called)), # a seed mean can be e.g. 0.2
             Accuracy         = accuracy,
@@ -324,10 +373,11 @@ appendix_table = headline |>
   # scores as text with 3 decimals, so every table prints them alike (kable would print a column of
   #   zeros as "0"). NA stays NA, printed as "--"
   mutate(across(Accuracy:`Poisson NLL`, \(x) if_else(is.na(x), NA, sprintf("%.3f", x))))
+appendix_table = to_appendix(headline) |> select(-Covariates) # all base (or none for the baselines)
 
 # save_appendix(df, name): text columns left-aligned, numbers right-aligned
 save_appendix = function(df, name) {
-  save_table(df, name, align = if_else(names(df) %in% c("Model", "Target", "Rule"), "l", "r"))
+  save_table(df, name, align = if_else(names(df) %in% c("Model", "Target", "Rule", "Covariates"), "l", "r"))
 }
 for (m in c("pois", "rf", "xg", "nnet")) {
   save_appendix(filter(appendix_table, Model == m) |> select(-Model), paste0("appendix_", m))
@@ -360,11 +410,16 @@ front_data = headline |>
   select(algorithm, model_class, target, rule, metric, mean) |>
   pivot_wider(names_from = metric, values_from = mean)
 
-# make_front(x): the front on score x and accuracy, one obs per algorithm on it, from fewest to most
-#   draws called (id = its label in the plot)
-make_front = function(x) {
+# MIN_DRAWS: draw precision only counts for algorithms calling at least this many draws (with fewer it
+#   rests on a handful of calls, e.g. one lucky call = precision 1)
+MIN_DRAWS = 10
+
+# make_front(x, min_draws): the front on score x and accuracy, one obs per algorithm on it, from fewest to
+#   most draws called (id = its label in the plot). Algorithms without a score x (draw precision: no draws
+#   called) or calling fewer than min_draws draws are left out
+make_front = function(x, min_draws = 0) {
   front_data |>
-    filter(model_class != "historical") |>
+    filter(model_class != "historical", !is.na(.data[[x]]), draws_called >= min_draws) |>
     filter(on_front(.data[[x]], accuracy)) |>
     arrange(draws_called) |>
     mutate(id = row_number()) |>
@@ -374,13 +429,54 @@ make_front = function(x) {
 front_draw_recall = make_front("draw_recall")
 front_macro_f1    = make_front("macro_f1")
 front_draw_f1     = make_front("draw_f1")
+front_draw_precision = make_front("draw_precision", min_draws = MIN_DRAWS)
 print(front_draw_recall, width = Inf)
 print(front_macro_f1, width = Inf)
 print(front_draw_f1, width = Inf)
+print(front_draw_precision, width = Inf)
 cat("draw base rate:", round(n_draws / n_matches, 3), "\n")
 save_table(front_draw_recall, "pareto_front")
 save_table(front_macro_f1, "pareto_front_macro_f1")
-save_table(front_draw_f1, "pareto_front_draw_f1")
+# the draw F1 front for the paper: model class, selection target and decision rule spelled out (the same
+#   names as in its figure, plot_front_pub below), scores as text with 3 decimals ("--" for no precision)
+#   model_names / target_names / rule_names: the code names written out, for this table and the figure
+model_names  = c(pois = "Poisson", rf = "Random Forest", xg = "XGBoost", nnet = "Neural Net")
+target_names = c(macro_f1 = "Macro F1", poisson_log_loss = "Poisson NLL", mae = "MAE", rps = "RPS")
+rule_names   = c(argmax = "Argmax", range = "Range Threshold", p_draw = "P(Draw) Threshold")
+front_draw_f1 |>
+  transmute(id,
+            `Model class`      = model_names[as.character(model_class)],
+            `Selection target` = target_names[as.character(target)],
+            `Decision rule`    = rule_names[as.character(rule)],
+            `Draws called`     = if_else(draws_called == round(draws_called), sprintf("%.0f", draws_called),
+                                         sprintf("%.1f", draws_called)), # a seed mean can be e.g. 59.3
+            Accuracy           = accuracy,
+            `Draw recall`      = draw_recall,
+            `Draw precision`   = draw_precision,
+            `Draw F1`          = draw_f1,
+            `Macro F1`         = macro_f1) |>
+  mutate(across(Accuracy:`Macro F1`, \(x) if_else(is.na(x), NA, sprintf("%.3f", x)))) |>
+  save_table("pareto_front_draw_f1", align = "rlllrrrrrr")
+save_table(front_draw_precision, "pareto_front_draw_precision")
+
+# fronts: the four fronts in one table: one obs per algorithm on at least one of them, from fewest to
+#   most draws called, with TRUE / FALSE for each front (each against accuracy, as in make_front)
+#   on_front_of(front, algorithm_key): TRUE for the algorithms (model class | target | rule) in that front
+front_key   = function(df) paste(df$model_class, df$target, df$rule, sep = " | ")
+on_front_of = function(front, algorithm_key) algorithm_key %in% front_key(front)
+fronts = front_data |>
+  filter(model_class != "historical") |>
+  mutate(key                    = front_key(pick(model_class, target, rule)),
+         `Draw recall front`    = on_front_of(front_draw_recall, key),
+         `Macro F1 front`       = on_front_of(front_macro_f1, key),
+         `Draw F1 front`        = on_front_of(front_draw_f1, key),
+         `Draw precision front` = on_front_of(front_draw_precision, key)) |>
+  filter(`Draw recall front` | `Macro F1 front` | `Draw F1 front` | `Draw precision front`) |>
+  arrange(draws_called) |>
+  select(model_class, target, rule, ends_with("front"), draws_called, accuracy, draw_recall, draw_precision,
+         draw_f1, macro_f1)
+print(fronts, width = Inf)
+save_table(fronts, "pareto_fronts")
 
 # plot_front(front, x, color): accuracy against score x, coloured by score color (column names as strings)
 #   front: the front on these axes (from make_front(x)), numbered by its id. Grey: every other algorithm
@@ -390,13 +486,17 @@ save_table(front_draw_f1, "pareto_front_draw_f1")
 #   lims: the range of both axes (the same on both, so 0.1 is as long on each). The label staircase is
 #     spaced relative to it (zoom = how much smaller the range is than 0 to 0.6)
 #   historical: FALSE leaves out the historical baseline (e.g. when zoomed in past it)
+#   color = NULL: the front's points in one color, no legend
+#   recall_precision: TRUE adds each point's draw recall and draw precision to its label
 axis_names = c(draw_recall    = "draw recall (share of actual draws called a draw)",
                macro_f1       = "macro F1 (mean of the win / draw / loss F1s)",
-               draw_f1        = "draw F1 (harmonic mean of draw precision and draw recall)")
+               draw_f1        = "draw F1 (harmonic mean of draw precision and draw recall)",
+               draw_precision = "draw precision (share of draws called that were draws)")
 color_names = c(draw_recall = "draw recall", macro_f1 = "macro F1", draw_f1 = "draw F1", draw_precision = "draw precision")
 historical_point = filter(front_data, model_class == "historical")
 
-plot_front = function(front, x, color, table_name, lims = c(0, 0.6), historical = TRUE) {
+plot_front = function(front, x, color, table_name, lims = c(0, 0.6), historical = TRUE,
+                      recall_precision = FALSE) {
   zoom = diff(lims) / 0.6
   others = front_data |>
     filter(model_class != "historical") |>
@@ -404,18 +504,28 @@ plot_front = function(front, x, color, table_name, lims = c(0, 0.6), historical 
   labels = front |>
     mutate(label   = paste0(id, ": ", model_class, " | ", sub("poisson_log_loss", "NLL", target), " | ", rule,
                             " (", round(draws_called), " draws)"),
+           # recall and precision on a second line (so the labels stay narrow), with more space between them
+           label   = if (recall_precision) {
+                       paste0(label, "\nrecall ", sprintf("%.2f", draw_recall), ", precision ",
+                              if_else(is.na(draw_precision), "--", sprintf("%.2f", draw_precision)))
+                     } else label,
            label_x = .data[[x]],
-           label_y = min(accuracy) - (0.05 + 0.04 * (id - 1)) * zoom,
+           label_y = min(accuracy) - (0.05 + (if (recall_precision) 0.07 else 0.04) * (id - 1)) * zoom,
            hjust   = if_else(label_x < lims[1] + 0.2 * zoom, 0, 1))
+  front_points = if (is.null(color)) {
+    geom_point(color = "#2c7fb8", size = 3)
+  } else {
+    list(geom_point(aes(color = .data[[color]]), size = 3),
+         scale_color_viridis_c(option = "C", name = color_names[[color]]))
+  }
   ggplot(front, aes(.data[[x]], accuracy)) +
     geom_point(data = others, color = "grey75") +
     geom_line(color = "grey40") +
-    geom_point(aes(color = .data[[color]]), size = 3) +
+    front_points +
     geom_segment(data = labels, aes(xend = label_x, yend = label_y + 0.012 * zoom), color = "grey60",
                  linewidth = 0.3) +
     geom_text(data = labels, aes(x = label_x, y = label_y, label = label, hjust = hjust), size = 3) +
     geom_point(data = if (historical) historical_point else historical_point[0, ], shape = 4, size = 3) +
-    scale_color_viridis_c(option = "C", name = color_names[[color]]) +
     coord_fixed(ratio = 1, xlim = lims, ylim = lims) +
     labs(x = axis_names[[x]],
          y = "accuracy (share of matches called right)",
@@ -428,15 +538,73 @@ save_plot(plot_front(front_draw_recall, "draw_recall", "macro_f1", "pareto_front
 save_plot(plot_front(front_macro_f1, "macro_f1", "draw_recall", "pareto_front_macro_f1", lims = c(0.35, 0.55),
                      historical = FALSE),
           "pareto_front_macro_f1", width = 8, height = 7)
-save_plot(plot_front(front_draw_f1, "draw_f1", "draw_recall", "pareto_front_draw_f1"),
-          "pareto_front_draw_f1", width = 8, height = 7)
+# draw F1 vs accuracy: the main publication figure, so its own function (plot_front_pub) instead of plot_front
+# - meant to sit next to its table (pareto_front_draw_f1_pub, below), so saved at about half a page wide
+# - no subtitle: the paper's caption explains the grey points, the x and the seed means
+# - equal units on both axes (0.1 draw F1 is as long as 10 percentage points of accuracy), so a front's
+#     slope is still the accuracy lost per unit of draw F1 gained, but cropped to where the data is
+# - accuracy in percent (a share of matches); draw F1 stays on 0 to 1 (a harmonic mean, not a share)
+# - each front point: its id above it (the id in the table) and a left-justified label below the front
+#     (model in bold, then target and rule), joined to its top left corner by an angled line.
+#     The numbers (draws called, recall, precision) are in the table instead
+#   label_pos: one obs per front id, the top left corner of its label (data units), placed by hand
+
+plot_front_pub = function(front, label_pos, xlim = c(0, 0.54), ylim = c(0.30, 0.55), text_size = 3.2) {
+  others = front_data |>
+    filter(model_class != "historical") |>
+    anti_join(front, by = c("model_class", "target", "rule"))
+  # the bold model name and the plain target / rule lines are two layers at the same spot: the plain one
+  #   starts with an empty line so it lands under the model name
+  labels = front |>
+    left_join(label_pos, by = "id") |>
+    mutate(model = model_names[as.character(model_class)],
+           rest  = paste0("\n", target_names[as.character(target)], "\n", rule_names[as.character(rule)]))
+  ggplot(front, aes(draw_f1, accuracy)) +
+    geom_point(data = others, color = "grey70", size = 1.8) +
+    geom_segment(data = labels, aes(xend = label_x, yend = label_y + 0.005), color = "grey55", linewidth = 0.35) +
+    geom_line(color = "grey20", linewidth = 1.1) +
+    geom_point(color = "#2c7fb8", size = 3.4) +
+    geom_text(aes(label = id), vjust = -0.9, size = text_size, fontface = "bold") +
+    geom_text(data = labels, aes(label_x, label_y, label = model), hjust = 0, vjust = 1, size = text_size,
+              lineheight = 0.95, fontface = "bold") +
+    geom_text(data = labels, aes(label_x, label_y, label = rest), hjust = 0, vjust = 1, size = text_size,
+              lineheight = 0.95) +
+    geom_point(data = historical_point, shape = 4, size = 3.2, stroke = 0.8) +
+    annotate("text", x = historical_point$draw_f1 + 0.014, y = historical_point$accuracy,
+             label = "Historical Frequencies", hjust = 0, size = text_size) +
+    scale_x_continuous(breaks = seq(0, 1, 0.1), labels = scales::label_number(accuracy = 0.1),
+                       expand = expansion(add = 0.01)) +
+    scale_y_continuous(breaks = seq(0, 1, 0.05), labels = scales::label_percent(accuracy = 1),
+                       expand = expansion(add = 0.005)) +
+    coord_fixed(ratio = 1, xlim = xlim, ylim = ylim) +
+    labs(x = "Draw F1", y = "Accuracy", title = "Pareto Front: Draw F1 vs. Accuracy") +
+    theme_bw(base_size = 11) +
+    theme(panel.grid.minor = element_blank())
+}
+draw_f1_label_pos = tibble(id = 1:4, label_x = c(0.03, 0.155, 0.285, 0.41), label_y = 0.39)
+save_plot(plot_front_pub(front_draw_f1, draw_f1_label_pos), "pareto_front_draw_f1", width = 6.5, height = 3.9)
+
+# its table: one obs per front point, by the figure's id, with what the figure leaves out
+#   draws called is a seed mean, so rounded; precision is "--" for the algorithm calling no draws
+front_draw_f1 |>
+  transmute(ID              = id,
+            `Draws Called`  = round(draws_called),
+            Recall          = draw_recall,
+            Precision       = draw_precision,
+            `Draw F1`       = draw_f1,
+            Accuracy        = sprintf("%.1f\\%%", 100 * accuracy)) |>
+  save_table("pareto_front_draw_f1_pub", digits = 2, escape = FALSE, align = "rrrrrr")
+# draw precision: only algorithms calling at least MIN_DRAWS draws are on it (the grey points can include
+#   ones with fewer); zoomed in, without the historical baseline (it calls no draws)
+save_plot(plot_front(front_draw_precision, "draw_precision", "draw_recall", "pareto_front_draw_precision",
+                     lims = c(0.2, 0.6), historical = FALSE),
+          "pareto_front_draw_precision", width = 8, height = 7)
 
 # Draw precision vs draw recall: which matches are draws, not just how many
 # - one point per algorithm that calls at least MIN_DRAWS draws (with fewer, precision rests on a
 #     handful of calls, e.g. one lucky call = precision 1), coloured by accuracy
 # - the line at the draw base rate: the precision of calling draws at random
 # - numbered: the draw recall front (ids of the pareto_front table)
-MIN_DRAWS = 10
 pr_data = filter(front_data, model_class != "historical", draws_called >= MIN_DRAWS)
 pr_front = semi_join(front_draw_recall, pr_data, by = c("model_class", "target", "rule"))
 plot_draw_pr = ggplot(pr_data, aes(draw_recall, draw_precision)) +
@@ -526,10 +694,13 @@ effects = function(factor, ref, by = NULL) {
     filter(.data[[factor]] != ref) |>
     inner_join(reference, by = c(others, "metric")) |>
     mutate(delta = value - ref_value) |>
-    filter(!is.na(delta)) |>                    # draw precision against argmax
+    filter(!is.na(value)) |>                    # draw precision of argmax
     group_by(across(all_of(c(by, factor))), metric) |>
     # round first (+ 0 turns -0 into 0), so a mean of e.g. -0.04 draws prints as +0.0, not -0.0
-    summarise(entry = if (first(metric) == "draws_called") {
+    # no difference at all (draw precision against argmax, which has none): the level's own mean, with *
+    summarise(entry = if (all(is.na(delta))) {
+                sprintf("%.3f*", mean(value))
+              } else if (first(metric) == "draws_called") {
                 sprintf("%+.1f (%d/%d)", round(mean(delta), 1) + 0, sum(delta > 0), n())
               } else {
                 sprintf("%+.3f (%d/%d)", round(mean(delta), 3) + 0, sum(delta > 0), n())
@@ -544,6 +715,9 @@ effects = function(factor, ref, by = NULL) {
 # main effects: a threshold rule vs argmax (16 matched cells each), range vs p_draw (16, the one rule
 #   contrast with a draw precision: argmax calls no draws, so it has none), each target vs mae (12 each),
 #   each model class vs pois (12 each)
+# * in the slide / paper footnote: "argmax calls (almost) no draws, so its draw precision is undefined:
+#   the entry is the rule's own mean draw precision, not a difference. For reference, calling draws at
+#   random gives the draw rate, 72/246 = 0.293"
 effects_main = bind_rows(effects("rule", "argmax"),
                          effects("rule", "p_draw") |> filter(Contrast == "range vs p_draw"),
                          effects("target", "mae"),
@@ -765,5 +939,16 @@ agefitdiff_effect = bind_rows(age_pairs, mutate(age_pairs, model_class = "all"))
   rename(any_of(setNames(age_metrics, age_labels)))
 print(agefitdiff_effect, width = Inf)
 save_effects(agefitdiff_effect, "agefitdiff_effect")
+
+# appendix_agefitdiff: the 12 pairs behind agefitdiff_effect, base and cov side by side (target mae only),
+#   in the format of the appendix tables (Section 1)
+appendix_agefitdiff = seed_summary |>
+  filter(target == "mae", model_class %in% c("pois", "rf", "xg", "nnet")) |>
+  to_appendix() |>
+  select(-Target)
+print(appendix_agefitdiff, n = Inf, width = Inf)
+save_appendix(appendix_agefitdiff, "appendix_agefitdiff")
+
+
 
 

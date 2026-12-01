@@ -1,0 +1,12 @@
+
+\begin{tabular}{lp{4.5cm}p{6cm}r}
+\toprule
+Model & Engine (fixed settings) & Hyperparameters: range (values) & Candidates\\
+\midrule
+pois & glmnet & penalty: 0.001 to 0.316 (11, log) \newline mixture: 0 to 1 (5) & 55\\
+rf & ranger \newline trees = 1000 & mtry: 1 to 6 (6) \newline min\_n: 3 to 15 (4) \newline sample.fraction: 0.7 to 1 (3) & 72\\
+xg & xgboost \newline objective = count:poisson \newline colsample\_bytree = 0.8 \newline counts = FALSE & trees: 100 to 1000 (4) \newline tree\_depth: 1 to 3 (3) \newline learn\_rate: 0.01 to 0.1 (3) \newline sample\_size: 0.5 to 0.8 (2) \newline min\_n: 1 to 10 (3) & 216\\
+nnet & nnet \newline epochs = 1000 & hidden\_units: 1 to 5 (5) \newline penalty: 0.5 to 2 (6) & 30\\
+decision rule &  & t (p\_draw): 0.1 to 0.4 (13) \newline t (range): 0 to 0.3 (13) & x 13 per rule\\
+\bottomrule
+\end{tabular}
