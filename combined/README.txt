@@ -36,7 +36,8 @@ results/combined/tables/.
 2. Folder layout
 ----------------
 
-The code expects this layout. The top folder can have any name:
+If you received this as the submission zip, this layout is already set up:
+unzip it and go to step 3. The top folder can have any name:
 
     sports-case-studies-67/          <- the working directory (see step 3)
         combined/
@@ -51,14 +52,17 @@ The code expects this layout. The top folder can have any name:
             combined/
                 base_*.rds, cov_*.rds, outer_fits.rds, seed_fits.rds,
                 final_fit_*.rds      (the saved fits)
-                plots/
-                tables/
+                plots/, tables/      (the scripts' output goes here)
+            combined_expanding/
+                base_*.rds, outer_fits.rds
+                                     (fits for the expanding-window comparison)
+        sports-case-studies-67.Rproj
 
 All paths in the scripts are relative to the top folder, for example
 "raw-data/EuroTest.csv" and "combined/football_combined_nested_tune.R".
 
-Easiest option: clone the git repository instead of building this layout by
-hand. It already has the folders, the data, the saved fits and the .Rproj file:
+Without the zip, the easiest option is to clone the git repository instead
+of building this layout by hand. It already has the folders, the data, the saved fits and the .Rproj file:
 
     git clone https://github.com/silasness1/sports-case-studies-67.git
 
@@ -78,9 +82,9 @@ b) Windows only: install Rtools for your R version from
    https://cran.r-project.org/bin/windows/Rtools/
    pak needs it to build nestedtune from GitHub, since nestedtune is not on CRAN.
 
-c) Install the packages:
+c) Install the packages (run once, in a fresh R session):
 
-    install.packages("pak")
+    install.packages("pak", repos = "https://cloud.r-project.org")
     pak::pak("tidymodels/nestedtune")
     pak::pak(c("readr", "dplyr", "tidyr", "purrr", "rsample", "recipes",
                "parsnip", "poissonreg", "workflows", "workflowsets", "tune",
@@ -88,8 +92,19 @@ c) Install the packages:
                "ranger", "nnet", "mirai", "ggplot2", "stringr", "scales",
                "knitr"))
 
-   (Alternative: the project has an renv.lock, so renv::restore() installs the
-   exact versions we used.)
+   This installs about 115 packages (mostly tidymodels dependencies).
+   On Windows and macOS CRAN provides pre-built packages, so it usually takes
+   a few minutes. On Linux everything is compiled from source, which can take
+   30-60 minutes.
+
+   If pak says the system package "pandoc" is missing, you can ignore it:
+   pandoc is only needed for R Markdown, not for this code.
+
+   Tested on a clean package library with R 4.6.1 and: tune 2.1.0,
+   parsnip 1.6.1, recipes 1.4.0, workflows 1.3.0, glmnet 5.2, ranger 0.18.0,
+   xgboost 3.2.1.1, nestedtune 0.0.0.9000 (GitHub). Much newer versions may
+   not be able to read the saved fits; if a script fails while loading an
+   .rds file, install these versions.
 
 d) Set the working directory to the top folder, the one that CONTAINS
    combined/, raw-data/ and results/. Do not set it to combined/ itself.
@@ -104,12 +119,14 @@ d) Set the working directory to the top folder, the one that CONTAINS
 4. Running
 ----------
 
-To reproduce the report's figures and tables from the saved fits (fast):
+To reproduce the report's figures and tables from the saved fits (about
+1-2 minutes in total):
 
     source("combined/community_plots_result_pres.R")
     source("combined/final_pois_diagnostics.R")
 
-Both scripts need the saved .rds files in results/combined/. Run them in this
+Both scripts need the saved .rds files in results/combined/ and
+results/combined_expanding/. Run them in this
 order: the first one also creates the plots/ and tables/ folders.
 
 To refit everything from scratch (slow, overwrites results/combined/*.rds):

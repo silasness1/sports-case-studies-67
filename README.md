@@ -9,7 +9,7 @@ Nick, Rohit, Sriram, Silas
 The simplest setup is to clone this repo. It already has the folder layout, the data and the saved fits. Then:
 
 1. Windows: install [Rtools](https://cran.r-project.org/bin/windows/Rtools/), which pak needs to build `nestedtune` from GitHub
-2. Install the packages with `pak::pak("tidymodels/nestedtune")` plus the CRAN packages listed in `combined/README.txt`, or use `renv::restore()`
+2. Install the packages with `pak::pak("tidymodels/nestedtune")` plus the CRAN packages listed in `combined/README.txt` (about 115 packages; a few minutes on Windows/macOS, longer on Linux where everything compiles from source)
 3. Open `sports-case-studies-67.Rproj`, or `setwd()` to the top folder (the one containing `combined/`, not `combined/` itself)
 4. Reproduce the report's figures and tables from the saved fits:
     ```r
