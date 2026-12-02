@@ -8,7 +8,7 @@
 # - After sourcing you have its objects (see the README at its top): euro, folds, nested_res,
 #       inner_scores, choices, fits, preds, wdl, scores, seed_scores, seed_summary (the default scores:
 #       seed means) and finals (the final models)
-#   and the expanding-window results as expanding$wdl, expanding$scores, ... (its Section 14)
+#   and, if RUN_EXPANDING = TRUE there, the expanding-window results as expanding$wdl, expanding$scores, ... (its Section 14)
 #   e.g. filter(scores, model_class == "rf", rule == "range"). Section 0.2 shows what each looks like
 # - Put shared plots/tables below, one section each. Personal results go in your own script
 # - Save with save_plot(plot, "name") and save_table(df, "name") (Section 0.2), so everything lands in

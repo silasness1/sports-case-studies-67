@@ -53,9 +53,6 @@ unzip it and go to step 3. The top folder can have any name:
                 base_*.rds, cov_*.rds, outer_fits.rds, seed_fits.rds,
                 final_fit_*.rds      (the saved fits)
                 plots/, tables/      (the scripts' output goes here)
-            combined_expanding/
-                base_*.rds, outer_fits.rds
-                                     (fits for the expanding-window comparison)
         sports-case-studies-67.Rproj
 
 All paths in the scripts are relative to the top folder, for example
@@ -125,9 +122,8 @@ To reproduce the report's figures and tables from the saved fits (about
     source("combined/community_plots_result_pres.R")
     source("combined/final_pois_diagnostics.R")
 
-Both scripts need the saved .rds files in results/combined/ and
-results/combined_expanding/. Run them in this
-order: the first one also creates the plots/ and tables/ folders.
+Both scripts need the saved .rds files in results/combined/. Run them in
+this order: the first one also creates the plots/ and tables/ folders.
 
 To refit everything from scratch (slow, overwrites results/combined/*.rds):
 set every RERUN switch at the top of football_combined_nested_tune.R to TRUE

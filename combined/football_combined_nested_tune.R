@@ -45,7 +45,7 @@
 # - scores:      one obs per {algorithm} x {metric} (pooled over all held-out matches)
 # - seed_scores:  one obs per {algorithm} x {seed}: every score (rf / xg / nnet, the main seed + 5 others)
 # - seed_summary: one obs per {algorithm} x {metric}: mean, sd, min and max over the seeds (the default)
-# - expanding:    environment holding the expanding run's objects (expanding$scores, ...)
+# - expanding:    environment holding the expanding run's objects (expanding$scores, ...), RUN_EXPANDING only
 # - finals:       the final models by name (finals$pois, finals$rf), for predict_final()
 
 # Section 0: Settings----
@@ -65,7 +65,8 @@ RERUN = c(
 QUICK = FALSE
 
 # Controls section 14 which reruns this script using an expanding window CV structure
-RUN_EXPANDING = TRUE
+# (off: the report doesn't use it; TRUE needs results/combined_expanding/ or refits it there)
+RUN_EXPANDING = FALSE
 
 # sets default (if not specified) to leave one tournament out rather than expanding window
 if (!exists("RESAMPLING")) RESAMPLING = "loto"
